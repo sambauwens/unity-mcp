@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha1
 import json
 import logging
@@ -360,6 +360,35 @@ class StdioInstancePinningTests(unittest.TestCase):
             self.pool.get_connection(TARGET)
         self.probes.assert_not_called()
         self.assertEqual([], self.socket_attempts)
+
+    def _age_heartbeat(self, identity, port, days):
+        record = advertised_instance(identity, port)
+        path = self.directory / f"unity-mcp-status-{record.hash}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["last_heartbeat"] = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        self.write_json(path, data)
+
+    def test_a_long_dead_editors_descriptor_on_the_same_port_does_not_block_a_live_one(self):
+        # golfmini, 2026-12-05: status files left on 6400 by editors dead since March-November blocked mob2-ws.
+        self.advertised = [advertised_instance(TARGET, TARGET_PORT), advertised_instance(OTHER, TARGET_PORT)]
+        self._age_heartbeat(OTHER, TARGET_PORT, days=30)
+        info = PortDiscovery.resolve_instance_descriptor(TARGET)
+        self.assertEqual(TARGET_PORT, info.port)
+        self.probes.assert_not_called()
+
+    def test_a_dead_selected_descriptor_still_conflicts_with_a_live_rival(self):
+        self.advertised = [advertised_instance(TARGET, TARGET_PORT), advertised_instance(OTHER, TARGET_PORT)]
+        self._age_heartbeat(TARGET, TARGET_PORT, days=30)
+        with self.assertRaises(ConnectionError):
+            self.pool.get_connection(TARGET)
+        self.assertEqual([], self.socket_attempts)
+
+    def test_a_rival_silent_only_briefly_still_conflicts(self):
+        # A big import can stall a live editor's heartbeat for minutes: that is not abandonment.
+        self.advertised = [advertised_instance(TARGET, TARGET_PORT), advertised_instance(OTHER, TARGET_PORT)]
+        self._age_heartbeat(OTHER, TARGET_PORT, days=5 / (24 * 60))
+        with self.assertRaises(ConnectionError):
+            self.pool.get_connection(TARGET)
 
     def test_duplicate_project_names_are_unavailable_before_probes(self):
         path = "/fixtures/second/Tools/Assets"

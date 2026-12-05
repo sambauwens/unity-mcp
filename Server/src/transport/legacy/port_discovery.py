@@ -16,7 +16,7 @@ from hashlib import sha1
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 import struct
@@ -286,6 +286,29 @@ class PortDiscovery:
             descriptors.append(record)
         return descriptors
 
+    # A live editor rewrites its heartbeat every 0.5 s; a long main-thread stall (a big import) can pause it for
+    # minutes. A same-port descriptor silent for longer than this, and older than the selected one, was left by an
+    # editor that died without deleting it (golfmini, 2026-12-05: four such files on 6400, from March to November,
+    # made a live golfmini-mob2-ws editor "conflicting" until someone moved them).
+    ABANDONED_RIVAL_S = 15 * 60
+
+    @staticmethod
+    def _heartbeat(record: dict):
+        try:
+            return datetime.fromisoformat(record["last_heartbeat"].replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _abandoned_rival(rival: dict, selected: dict) -> bool:
+        """The rival's advertisement is long dead: it never counts against a fresher selected descriptor. Without
+        readable heartbeats on both, it still counts (no guess about ownership)."""
+        theirs, ours = PortDiscovery._heartbeat(rival), PortDiscovery._heartbeat(selected)
+        if theirs is None or ours is None or theirs.tzinfo is None:
+            return False
+        age = (datetime.now(timezone.utc) - theirs).total_seconds()
+        return age > PortDiscovery.ABANDONED_RIVAL_S and theirs < ours
+
     @staticmethod
     def resolve_instance_descriptor(identifier: str) -> UnityInstanceInfo:
         """Resolve one valid descriptor before any command connection is opened."""
@@ -320,7 +343,8 @@ class PortDiscovery:
             raise UnityInstanceUnavailableError(
                 f"Selected Unity instance '{value}' has an invalid descriptor: {selected['descriptor_error']}"
             )
-        if any(record is not selected and record["port"] == selected["port"] for record in records):
+        if any(record is not selected and record["port"] == selected["port"] and
+               not PortDiscovery._abandoned_rival(record, selected) for record in records):
             raise UnityInstanceUnavailableError(
                 f"Selected Unity instance '{value}' has conflicting port ownership"
             )
