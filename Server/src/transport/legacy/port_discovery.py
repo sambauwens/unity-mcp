@@ -304,7 +304,7 @@ class PortDiscovery:
         """The rival's advertisement is long dead: it never counts against a fresher selected descriptor. Without
         readable heartbeats on both, it still counts (no guess about ownership)."""
         theirs, ours = PortDiscovery._heartbeat(rival), PortDiscovery._heartbeat(selected)
-        if theirs is None or ours is None or theirs.tzinfo is None:
+        if theirs is None or ours is None or theirs.tzinfo is None or ours.tzinfo is None:
             return False
         age = (datetime.now(timezone.utc) - theirs).total_seconds()
         return age > PortDiscovery.ABANDONED_RIVAL_S and theirs < ours

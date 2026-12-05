@@ -383,6 +383,18 @@ class StdioInstancePinningTests(unittest.TestCase):
             self.pool.get_connection(TARGET)
         self.assertEqual([], self.socket_attempts)
 
+    def test_a_selected_heartbeat_without_a_timezone_still_conflicts_cleanly(self):
+        # An older plugin may write a naive timestamp: no ordering guess, the clean conflict error (not TypeError).
+        self.advertised = [advertised_instance(TARGET, TARGET_PORT), advertised_instance(OTHER, TARGET_PORT)]
+        self._age_heartbeat(OTHER, TARGET_PORT, days=30)
+        record = advertised_instance(TARGET, TARGET_PORT)
+        path = self.directory / f"unity-mcp-status-{record.hash}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["last_heartbeat"] = datetime.now().isoformat()
+        self.write_json(path, data)
+        with self.assertRaises(ConnectionError):
+            self.pool.get_connection(TARGET)
+
     def test_a_rival_silent_only_briefly_still_conflicts(self):
         # A big import can stall a live editor's heartbeat for minutes: that is not abandonment.
         self.advertised = [advertised_instance(TARGET, TARGET_PORT), advertised_instance(OTHER, TARGET_PORT)]
